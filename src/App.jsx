@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { Plus, Trash2, Printer, BookOpen, GraduationCap, Sparkles, Loader2, BrainCircuit } from 'lucide-react';
+import Groq from 'groq-sdk';
 
 const GRADE_POINTS = {
   'A+': 4.00,
@@ -140,11 +141,14 @@ const initialData = [
 ];
 
 export default function App() {
+  // States
   const [semesters, setSemesters] = useState(initialData);
   const [studentName, setStudentName] = useState('');
   const [studentId, setStudentId] = useState('');
+  
+  // AI States
   const [aiFeedback, setAiFeedback] = useState('');
-  const [isAiLoading, setIsAiLoading] = useState(false);
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [aiError, setAiError] = useState('');
 
   // Course Update Logic
@@ -162,7 +166,6 @@ export default function App() {
     }));
   };
 
-  // Add/Remove Course Logic
   const addCourse = (semId) => {
     setSemesters(prev => prev.map(sem => {
       if (sem.id === semId) {
@@ -184,7 +187,6 @@ export default function App() {
     }));
   };
 
-  // Add/Remove Semester Logic
   const addSemester = () => {
     const newSem = {
       id: Date.now().toString(),
@@ -202,7 +204,7 @@ export default function App() {
     setSemesters(prev => prev.map(sem => sem.id === semId ? { ...sem, title } : sem));
   };
 
-  // Calculation Logic
+  // Calculations
   const calculateSGPA = (courses) => {
     let totalCredit = 0;
     let earnedPoints = 0;
@@ -262,21 +264,29 @@ export default function App() {
     };
   }, [semesters]);
 
-  const generateAiFeedback = async () => {
-    setIsAiLoading(true);
+  // Groq AI Integration
+  const handleAIAnalysis = async () => {
+    setIsAnalyzing(true);
     setAiError('');
     setAiFeedback('');
     
     try {
-      const validCourses = semesters.flatMap(sem => sem.courses).filter(c => c.grade);
+      // শুধু মাত্র সেই কোর্সগুলো নিবে যেগুলোতে গ্রেড বসানো হয়েছে
+      const validCourses = semesters.flatMap(sem => sem.courses).filter(c => c.grade && GRADE_POINTS[c.grade] !== undefined);
+      
       if (validCourses.length === 0) {
         setAiError("Please input at least one grade to get AI feedback.");
-        setIsAiLoading(false);
+        setIsAnalyzing(false);
         return;
       }
       
       const courseData = validCourses.map(c => `${c.title} (${c.code}): ${c.grade}`).join(', ');
       
+      const groq = new Groq({
+        apiKey: import.meta.env.VITE_GROQ_API_KEY,
+        dangerouslyAllowBrowser: true // ফ্রন্টএন্ড থেকে API কল করার জন্য এটি প্রয়োজন
+      });
+
       const prompt = `You are an expert academic advisor for university students studying Information and Communication Technology (ICT). 
       A student named ${studentName || 'this student'} has a current CGPA of ${overallCGPA}. 
       Their course grades so far are: ${courseData}. 
@@ -286,28 +296,21 @@ export default function App() {
       2. Suggest areas for improvement if any, and suggest 1 specific potential career path in the tech industry that aligns with their best subjects.
       Keep the tone friendly, professional, and inspiring.`;
 
-      const apiKey = ""; 
-      const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
-
-      const response = await fetch(apiUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }]
-        })
+      const chatCompletion = await groq.chat.completions.create({
+        messages: [{ role: 'user', content: prompt }],
+        model: 'llama3-8b-8192', // আপনি চাইলে llama-3.1-70b-versatile মডেলও দিতে পারেন
       });
 
-      const result = await response.json();
-      if (result.candidates && result.candidates[0]?.content?.parts?.[0]?.text) {
-        setAiFeedback(result.candidates[0].content.parts[0].text);
+      if (chatCompletion.choices && chatCompletion.choices[0]?.message?.content) {
+        setAiFeedback(chatCompletion.choices[0].message.content);
       } else {
         setAiError("Could not generate feedback at this time.");
       }
     } catch (err) {
       console.error(err);
-      setAiError("An error occurred while fetching AI feedback.");
+      setAiError("An error occurred while fetching AI feedback. Please make sure your Groq API Key is set in the .env file.");
     } finally {
-      setIsAiLoading(false);
+      setIsAnalyzing(false);
     }
   };
 
@@ -388,16 +391,16 @@ export default function App() {
               </div>
               <div>
                 <h3 className="text-xl font-bold text-slate-800">AI Academic Advisor</h3>
-                <p className="text-sm text-slate-500">Get personalized feedback based on your academic performance.</p>
+                <p className="text-sm text-slate-500">Get personalized feedback based on your academic performance (Powered by Groq).</p>
               </div>
             </div>
             <button
-              onClick={generateAiFeedback}
-              disabled={isAiLoading}
+              onClick={handleAIAnalysis}
+              disabled={isAnalyzing}
               className="flex items-center gap-2 bg-slate-900 text-white px-5 py-2.5 rounded-lg font-medium hover:bg-slate-800 transition disabled:opacity-70 disabled:cursor-not-allowed"
             >
-              {isAiLoading ? <Loader2 size={18} className="animate-spin" /> : <Sparkles size={18} />}
-              {isAiLoading ? 'Analyzing...' : 'Analyze Results'}
+              {isAnalyzing ? <Loader2 size={18} className="animate-spin" /> : <Sparkles size={18} />}
+              {isAnalyzing ? 'Analyzing...' : 'Analyze Results'}
             </button>
           </div>
           
